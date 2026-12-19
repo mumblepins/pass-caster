@@ -1,0 +1,60 @@
+name: Backfill NBM forecasts
+
+# Downloads archived National Blend of Models forecasts at each pass (see
+# src/passcast/nbm.py), one parallel job per winter, and publishes each as
+# nbm_<season>.tar.gz on the "nbm-data" release.
+
+on:
+  workflow_dispatch:
+    inputs:
+      seasons:
+        description: JSON list of winter start years
+        default: "[2020, 2021, 2022, 2023, 2024, 2025, 2026]"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view nbm-data >/dev/null 2>&1 || \
+            gh release create nbm-data --title "NBM forecast backfill" \
+              --notes "National Blend of Models forecasts (6-48 h, 00z/12z runs) at each pass, Oct 15 - May 15, built by the Backfill NBM forecasts workflow."
+
+  season:
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        year: ${{ fromJSON(inputs.seasons) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --frozen --no-dev --group backfill
+      - name: Download
+        env:
+          Y: ${{ matrix.year }}
+        run: |
+          END="$((Y + 1))-05-15"
+          YESTERDAY="$(date -u -d yesterday +%F)"
+          [[ "$END" > "$YESTERDAY" ]] && END="$YESTERDAY"
+          uv run --frozen python -u -m passcast.nbm --start "$Y-10-15" --end "$END"
+      - name: Publish
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          Y: ${{ matrix.year }}
+        run: |
+          [ -d data/raw/nbm ] || exit 0
+          S="$Y-$(printf %02d $(( (Y + 1) % 100 )))"
+          tar czf "nbm_$S.tar.gz" -C data/raw nbm
+          gh release upload nbm-data "nbm_$S.tar.gz" --clobber

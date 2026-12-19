@@ -161,13 +161,13 @@ def _github_token() -> str | None:
         return None
 
 
-def fetch_release(dest: Path = RAW_DIR) -> None:
+def fetch_release(dest: Path = RAW_DIR, tag: str = RELEASE_TAG) -> None:
     """Download the weather CSVs that the 'Download weather history' workflow
     published to the weather-data release, and unpack them into data/raw/."""
     headers = {"Accept": "application/vnd.github+json"}
     if tok := _github_token():
         headers["Authorization"] = f"Bearer {tok}"
-    api = f"https://api.github.com/repos/{GITHUB_REPO}/releases/tags/{RELEASE_TAG}"
+    api = f"https://api.github.com/repos/{GITHUB_REPO}/releases/tags/{tag}"
     r = requests.get(api, headers=headers, timeout=30)
     r.raise_for_status()
     dest.mkdir(parents=True, exist_ok=True)
@@ -182,15 +182,15 @@ def fetch_release(dest: Path = RAW_DIR) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--fetch-release", action="store_true",
-                    help="download data published by the weather workflow instead of calling Open-Meteo")
+    ap.add_argument("--fetch-release", nargs="?", const=RELEASE_TAG, metavar="TAG",
+                    help="download a data release (default weather-data; nbm-data for NBM) instead of calling Open-Meteo")
     ap.add_argument("--start", help="YYYY-MM-DD")
     ap.add_argument("--end", help="YYYY-MM-DD")
     ap.add_argument("--source", choices=["archive", "historical_forecast"], default="archive")
     ap.add_argument("--passes", nargs="*", help="pass keys (default: all open in winter)")
     a = ap.parse_args()
     if a.fetch_release:
-        return fetch_release()
+        return fetch_release(tag=a.fetch_release)
     if not (a.start and a.end):
         ap.error("--start and --end are required")
     download_history(a.start, a.end, a.source, a.passes)

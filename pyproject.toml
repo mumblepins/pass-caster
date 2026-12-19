@@ -18,6 +18,9 @@ dependencies = [
 ]
 
 [dependency-groups]
+backfill = [
+    "pygrib>=2.1.8",
+]
 dev = ["pytest>=8"]
 
 [tool.hatch.build.targets.wheel]
