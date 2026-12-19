@@ -22,3 +22,29 @@ def test_wanted_messages_picks_6h_totals_not_probabilities():
     assert m["temp_sd_f"]["start"] == 100
     assert m["snow_6h_in"]["start"] == 500
     assert "snow_level_ft" not in m               # absent in this inventory
+
+
+def _nbm_rows(cycle, snow_at_step=12, temps=None):
+    import pandas as pd
+    cycle = pd.Timestamp(cycle, tz="UTC")
+    steps = list(range(6, 49, 6))
+    temps = temps or [30.0 + i for i in range(len(steps))]
+    return pd.DataFrame({
+        "cycle_utc": cycle, "valid_utc": [cycle + pd.Timedelta(hours=s) for s in steps],
+        "step_h": steps, "pass_key": "snoqualmie",
+        "qpf_6h_in": [0.6 if s == snow_at_step else 0.0 for s in steps],
+        "snow_6h_in": [6.0 if s == snow_at_step else 0.0 for s in steps],
+        "temp_f": temps, "temp_sd_f": 2.0, "gust_mph": 20.0, "snow_level_ft": float("nan"),
+    })
+
+
+def test_nbm_runs_spreads_totals_and_interpolates():
+    from passcast.nbm import nbm_runs
+    r = nbm_runs(_nbm_rows("2023-12-15 00:00")).set_index("valid_utc")
+    t0 = r.index[0] - __import__("pandas").Timedelta(hours=1)
+    h = lambda n: t0 + __import__("pandas").Timedelta(hours=n)  # noqa: E731
+    assert len(r) == 48
+    assert r.loc[h(6), "snow_in"] == 0 and r.loc[h(7), "snow_in"] == 1.0 and r.loc[h(12), "snow_in"] == 1.0
+    assert r["snow_in"].sum() == 6.0
+    assert r.loc[h(1), "temp_f"] == 30.0 and r.loc[h(9), "temp_f"] == 30.5 and r.loc[h(12), "temp_f"] == 31.0
+    assert r["snow_level_ft"].isna().all()

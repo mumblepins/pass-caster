@@ -9,6 +9,10 @@ dropped or ablated without touching the model code:
   cal_      calendar: local hour, weekday/weekend, holidays, holiday travel periods
   site_     static pass attributes (elevation, location) so one model can share
             what it learns across many passes
+  nbm_      National Blend of Models forecast (nbm.py), latest run available at
+            the issue hour, so lead times are real
+  nws_      NWS gridded forecast (nws.py), same treatment; logged from Dec 2026,
+            so only usable once there is a season of it
 
 Past and future weather can come from different sources. At prediction time the
 past comes from recent observations/analysis and the future from the live
@@ -46,6 +50,8 @@ FEATURE_GROUPS = {
     "next": "wx_next_",
     "calendar": "cal_",
     "site": "site_",
+    "nbm": "nbm_",
+    "nws": "nws_",
 }
 
 
@@ -133,6 +139,77 @@ def next_features(g: pd.DataFrame) -> pd.DataFrame:
     return f
 
 
+# ---------------------------------------------------------------- issued forecasts
+
+# (hourly run column, aggregation, windows in hours after the issue hour)
+RUN_AGGS = [
+    ("snow_in", "sum", (6, 12, 24, 48)),
+    ("qpf_in", "sum", (6, 12, 24, 48)),
+    ("ice_in", "sum", (24,)),
+    ("temp_f", "min", (12, 24, 48)),
+    ("temp_f", "max", (24,)),
+    ("temp_sd_f", "max", (24,)),
+    ("gust_mph", "max", (24,)),
+    ("pop_pct", "max", (12, 24)),
+    ("snow_level_ft", "min", (24, 48)),
+    ("snow_level_above_pass_ft", "min", (24, 48)),
+]
+
+
+def _naive(x, unit: str = "ns") -> np.ndarray:
+    """tz-aware UTC times -> naive numpy datetimes."""
+    return pd.DatetimeIndex(x).tz_convert(None).to_numpy().astype(f"datetime64[{unit}]")
+
+
+def forecast_run_features(runs: pd.DataFrame, prefix: str, max_age_h: int = 36) -> pd.DataFrame:
+    """Forecast runs -> features for every pass-hour, using only what was issued by then.
+
+    runs: hourly rows with pass_key, base_utc (run time, on the hour),
+    available_utc, valid_utc and forecast columns (see RUN_AGGS); built by
+    nbm.nbm_runs or nws.nws_runs. For each hour t the latest run with
+    available_utc <= t is used, and windows cover valid hours t+1 .. t+w. A
+    window that runs past the end of the run covers only the hours it has
+    (`<prefix>age_h` says how stale the run is). Runs older than max_age_h give NaN.
+    """
+    one_h = np.timedelta64(1, "h")
+    out = []
+    for key, g in runs.groupby("pass_key"):
+        g = g.copy()
+        if "snow_level_ft" in g and key in PASSES:
+            g["snow_level_above_pass_ft"] = g["snow_level_ft"] - PASSES[key].elevation_ft
+        bases = (g.groupby("base_utc")["available_utc"].max().sort_values()
+                 .reset_index())
+        base = _naive(bases["base_utc"], "h")
+        avail = _naive(bases["available_utc"])
+        ri = pd.Series(np.arange(len(bases)), index=bases["base_utc"]).reindex(g["base_utc"]).to_numpy()
+        k = ((_naive(g["valid_utc"], "h") - _naive(g["base_utc"], "h")) / one_h).astype(int)
+        H = int(k.max())
+
+        hours = pd.date_range(bases["available_utc"].min().ceil("h"),
+                              bases["base_utc"].max() + pd.Timedelta(hours=max_age_h), freq="h")
+        j = np.searchsorted(avail, _naive(hours), side="right") - 1
+        age = np.where(j >= 0, (_naive(hours, "h") - base[np.maximum(j, 0)]) / one_h, np.nan)
+        ok = (j >= 0) & (age <= max_age_h)
+        hrs, j, age = hours[ok], j[ok], age[ok].astype(int)
+
+        f = pd.DataFrame({"time_utc": hrs, "pass_key": key, f"{prefix}age_h": age})
+        for col, how, windows in RUN_AGGS:
+            if col not in g or g[col].isna().all():
+                continue
+            a = np.full((len(bases), H + 1), np.nan)
+            a[ri, k] = g[col].to_numpy(dtype=float)
+            for w in windows:
+                idx = age[:, None] + 1 + np.arange(w)
+                vals = np.where(idx <= H, a[j[:, None], np.minimum(idx, H)], np.nan)
+                n = (~np.isnan(vals)).sum(axis=1)
+                with np.errstate(all="ignore"):
+                    agg = {"sum": np.nansum, "min": np.nanmin, "max": np.nanmax}[how](vals, axis=1)
+                name = col.removesuffix("_in").removesuffix("_ft").removesuffix("_f").removesuffix("_mph").removesuffix("_pct")
+                f[f"{prefix}{name}_{how}_{w}h"] = np.where(n > 0, agg, np.nan)
+        out.append(f)
+    return pd.concat(out, ignore_index=True) if out else pd.DataFrame(columns=["time_utc", "pass_key"])
+
+
 # ---------------------------------------------------------------- calendar
 
 def holiday_dates(start: date | str, end: date | str) -> pd.DatetimeIndex:
@@ -184,12 +261,15 @@ def calendar_features(time_utc: pd.Series) -> pd.DataFrame:
 
 # ---------------------------------------------------------------- assembly
 
-def build_features(past: pd.DataFrame, forecast: pd.DataFrame | None = None) -> pd.DataFrame:
+def build_features(past: pd.DataFrame, forecast: pd.DataFrame | None = None,
+                   runs: dict[str, pd.DataFrame] | None = None) -> pd.DataFrame:
     """Hourly weather frames (from weather.py) -> one feature row per pass per hour.
 
     past: weather up to each hour (archive/analysis). Drives wx_now_ and wx_past_.
     forecast: weather after each hour (historical or live forecast). Drives wx_next_.
               Defaults to `past`.
+    runs: issued forecasts by group name, e.g. {"nbm": nbm_runs(load_nbm())};
+          adds <group>_ columns via forecast_run_features (NaN where no run).
     """
     forecast = past if forecast is None else forecast
     out = []
@@ -207,7 +287,11 @@ def build_features(past: pd.DataFrame, forecast: pd.DataFrame | None = None) -> 
         f["site_lat"] = site.lat if site else np.nan
         f["site_lon"] = site.lon if site else np.nan
         out.append(f)
-    return pd.concat(out, ignore_index=True)
+    feats = pd.concat(out, ignore_index=True)
+    for group, r in (runs or {}).items():
+        rf = forecast_run_features(r, FEATURE_GROUPS[group])
+        feats = feats.merge(rf, on=["time_utc", "pass_key"], how="left")
+    return feats
 
 
 def select_features(columns, groups=FEATURE_GROUPS) -> list[str]:

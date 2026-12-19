@@ -175,6 +175,17 @@ def load_nws(nws_dir: Path = NWS_DIR) -> pd.DataFrame:
     return df
 
 
+def nws_runs(df: pd.DataFrame) -> pd.DataFrame:
+    """Saved NWS forecasts -> runs for features.forecast_run_features.
+
+    A forecast counts as available when we fetched it (the grid's issue time is
+    earlier, but we only had it from fetched_utc on).
+    """
+    out = df.rename(columns={"fetched_utc": "available_utc"}).copy()
+    out["base_utc"] = out["available_utc"].dt.floor("h")
+    return out[out["valid_utc"] > out["base_utc"]]
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--force", action="store_true", help="save even if the last save was recent")

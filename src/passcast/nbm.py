@@ -17,6 +17,11 @@ historical forecast, which mostly stitches together short-range runs.
 
     uv sync --group backfill
     uv run python -m passcast.nbm --start 2023-12-01 --end 2023-12-03
+
+The "Backfill NBM forecasts" workflow runs this per winter on GitHub and
+publishes nbm_<season>.tar.gz to the nbm-data release; fetch those with
+
+    uv run python -m passcast.nbm --fetch-release
 """
 
 from __future__ import annotations
@@ -35,6 +40,10 @@ BUCKET = "https://noaa-nbm-grib2-pds.s3.amazonaws.com"
 OUT_DIR = Path(__file__).resolve().parents[2] / "data" / "raw" / "nbm"
 STEPS = range(6, 49, 6)
 CYCLES = (0, 12)
+# A cycle's 48 h of core files are on AWS roughly 1-2 h after the cycle time.
+# Features only use a run from cycle + AVAILABLE_AFTER, so training never sees
+# a forecast earlier than it could have been used.
+AVAILABLE_AFTER = pd.Timedelta(hours=3)
 
 # (column, VAR, level, extra) -- the forecast-time field depends on the step
 FIELDS = [
@@ -174,13 +183,63 @@ def load_nbm(out_dir: Path = OUT_DIR) -> pd.DataFrame:
     return df
 
 
+def nbm_runs(df: pd.DataFrame, available_after: pd.Timedelta = AVAILABLE_AFTER) -> pd.DataFrame:
+    """6-hourly NBM steps -> hourly forecast runs for features.forecast_run_features.
+
+    Columns: pass_key, base_utc (cycle), available_utc, valid_utc (cycle+1h ..
+    cycle+48h), qpf_in, snow_in, temp_f, temp_sd_f, gust_mph, snow_level_ft.
+    6-hour totals are spread evenly over their 6 hours; instantaneous fields are
+    interpolated linearly between steps (held at the 6 h value before it).
+    """
+    keys = ["pass_key", "cycle_utc"]
+    df = df[df["step_h"].isin(STEPS)]
+    runs = df[keys].drop_duplicates().sort_values(keys).reset_index(drop=True)
+    pos = runs.reset_index().set_index(keys)["index"]
+    r = pos.reindex(pd.MultiIndex.from_frame(df[keys])).to_numpy()
+    s = (df["step_h"].to_numpy() // 6) - 1
+    hours = np.arange(1, STEPS[-1] + 1)
+    steps = np.array(STEPS)
+
+    out = pd.DataFrame({
+        "pass_key": np.repeat(runs["pass_key"].to_numpy(), len(hours)),
+        "base_utc": np.repeat(runs["cycle_utc"].to_numpy(), len(hours)),
+    })
+    out["available_utc"] = out["base_utc"] + available_after
+    out["valid_utc"] = out["base_utc"] + pd.to_timedelta(np.tile(hours, len(runs)), unit="h")
+    for col in ("qpf_6h_in", "snow_6h_in", "temp_f", "temp_sd_f", "gust_mph", "snow_level_ft"):
+        a = np.full((len(runs), len(steps)), np.nan)
+        if col in df:
+            a[r, s] = df[col].to_numpy(dtype=float)
+        if col.endswith("_6h_in"):
+            hourly = np.repeat(a / 6, 6, axis=1)
+            col = col.replace("_6h", "")
+        else:  # linear interpolation in time, row by row, NaN-preserving
+            hi = np.clip(np.searchsorted(steps, hours), 0, len(steps) - 1)
+            lo = np.clip(hi - 1, 0, None)
+            frac = np.where(hi == lo, 0.0, (hours - steps[lo]) / 6)
+            frac = np.clip(frac, 0, 1)
+            with np.errstate(invalid="ignore"):
+                mix = a[:, lo] * (1 - frac) + a[:, hi] * frac
+            hourly = np.where(frac == 0, a[:, lo], np.where(frac == 1, a[:, hi], mix))
+        out[col] = hourly.ravel()
+    return out
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--start", required=True)
-    ap.add_argument("--end", required=True)
+    ap.add_argument("--fetch-release", action="store_true",
+                    help="download the nbm-data release into data/raw/nbm instead")
+    ap.add_argument("--start")
+    ap.add_argument("--end")
     ap.add_argument("--cycles", nargs="*", type=int, default=list(CYCLES))
     ap.add_argument("--workers", type=int, default=8)
     a = ap.parse_args()
+    if a.fetch_release:
+        from passcast.weather import fetch_release
+        fetch_release(OUT_DIR.parent, tag="nbm-data")
+        return
+    if not (a.start and a.end):
+        ap.error("--start and --end are required")
     backfill(a.start, a.end, a.cycles, a.workers)
 
 

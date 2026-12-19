@@ -49,3 +49,24 @@ def test_select_features_by_group():
     f = build_features(_weather())
     assert all(c.startswith("cal_") for c in select_features(f.columns, ["calendar"]))
     assert "site_elevation_ft" in select_features(f.columns, ["site"])
+
+
+def test_forecast_run_features_use_only_available_runs():
+    from passcast.features import forecast_run_features
+    from passcast.nbm import nbm_runs
+
+    from test_nbm import _nbm_rows
+    rows = pd.concat([_nbm_rows("2023-12-15 00:00", snow_at_step=12),
+                      _nbm_rows("2023-12-15 12:00", snow_at_step=48)])
+    f = forecast_run_features(nbm_runs(rows), "nbm_").set_index("time_utc")
+    t = lambda h: pd.Timestamp("2023-12-15", tz="UTC") + pd.Timedelta(hours=h)  # noqa: E731
+    assert f.index.min() == t(3)                         # 00z usable from 03z
+    assert f.loc[t(3), "nbm_age_h"] == 3
+    assert f.loc[t(3), "nbm_snow_sum_6h"] == 3.0         # hours 4..9: 7, 8, 9 snow
+    assert f.loc[t(3), "nbm_snow_sum_12h"] == 6.0
+    assert f.loc[t(14), "nbm_age_h"] == 14               # 12z not usable until 15z
+    assert f.loc[t(15), "nbm_age_h"] == 3
+    assert f.loc[t(15), "nbm_snow_sum_48h"] == 6.0       # +4..+48 of the 12z run (truncated at 48)
+    assert f.loc[t(15), "nbm_snow_sum_24h"] == 0.0
+    assert f.loc[t(15) + pd.Timedelta(hours=30), "nbm_snow_sum_24h"] == 6.0
+    assert "nbm_snow_level_min_24h" not in f            # all-NaN field is skipped
