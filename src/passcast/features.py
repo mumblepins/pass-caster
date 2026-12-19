@@ -13,6 +13,7 @@ dropped or ablated without touching the model code:
             the issue hour, so lead times are real
   nws_      NWS gridded forecast (nws.py), same treatment; logged from Dec 2026,
             so only usable once there is a season of it
+  state_    restriction state known at the issue hour (dataset.labels_hourly)
   obs_      NWAC station observations at the pass (nwac.py), up to and including
             the issue hour; Snoqualmie, Stevens, White and Blewett only
 
@@ -56,6 +57,7 @@ FEATURE_GROUPS = {
     "nbm": "nbm_",
     "nws": "nws_",
     "obs": "obs_",
+    "state": "state_",
 }
 LAPSE_F_PER_FT = 3.57 / 1000  # standard lapse rate, 6.5 C/km
 

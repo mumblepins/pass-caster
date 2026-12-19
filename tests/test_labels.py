@@ -122,5 +122,6 @@ def test_add_targets_looks_forward():
     t = pd.date_range("2026-12-18", periods=6, freq="h", tz="UTC")
     hourly = pd.DataFrame({"time_utc": t, "pass_key": "snoqualmie", "level": [0, 0, 0, 2, 0, 0]})
     df = add_targets(hourly, horizons=(2,), thresholds=(2,))
-    # at hour 1 the next 2 hours are [0, 2] -> 1; at hour 3 the next 2 are [0, 0] -> 0
-    assert df["y_2h_ge2"].tolist()[:4] == [0.0, 1.0, 1.0, 0.0]
+    # window is rows t .. t+1 (time t to t+2): hour 1 sees [0, 0]; hour 2 sees [0, 2];
+    # hour 3 is itself level 2; hour 4 sees [0, 0]
+    assert df["y_2h_ge2"].tolist()[:5] == [0.0, 0.0, 1.0, 1.0, 0.0]

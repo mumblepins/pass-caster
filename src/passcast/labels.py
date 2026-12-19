@@ -167,12 +167,16 @@ def hourly_levels(log: pd.DataFrame, ffill_limit: int | None = 6) -> pd.DataFram
 
 
 def forward_max(hourly: pd.DataFrame, horizon_h: int) -> pd.Series:
-    """For each row, the max level over the NEXT `horizon_h` hours (excluding now)."""
+    """For each row, the max level from time_utc to time_utc + horizon_h.
+
+    Row t's level covers t .. t+1 (the state carried in plus changes during the
+    hour), so the window is rows t .. t+h-1. That includes the state at t:
+    "restricted at any time in the next h hours" is true if it is restricted now.
+    """
     parts = []
     for _, g in hourly.groupby("pass_key"):
         s = g.sort_values("time_utc")["level"]
-        # reverse rolling max, shifted so the window starts at t+1
-        parts.append(s[::-1].rolling(horizon_h, min_periods=1).max()[::-1].shift(-1))
+        parts.append(s[::-1].rolling(horizon_h, min_periods=1).max()[::-1])
     return pd.concat(parts).reindex(hourly.index)
 
 
