@@ -12,7 +12,7 @@ import numpy as np
 import pandas as pd
 from sklearn.metrics import brier_score_loss, roc_auc_score
 
-from passcast.features import season_of
+from passcast.features import FEATURE_GROUPS, season_of, select_features
 
 MODEL_DIR = Path(__file__).resolve().parents[2] / "models"
 
@@ -28,19 +28,19 @@ def make_model():
         return HistGradientBoostingClassifier(max_iter=400, learning_rate=0.03)
 
 
-def feature_columns(df: pd.DataFrame) -> list[str]:
-    drop = {"time_utc", "pass_key", "level", "season"}
-    return [c for c in df.columns if c not in drop and not c.startswith("y_")]
+def feature_columns(df: pd.DataFrame, groups=FEATURE_GROUPS) -> list[str]:
+    """Feature groups (see features.FEATURE_GROUPS) plus pass one-hots."""
+    return select_features(df.columns, groups) + [c for c in df.columns if c.startswith("pass_")]
 
 
-def train_all(data: pd.DataFrame, test_seasons: int = 1) -> pd.DataFrame:
+def train_all(data: pd.DataFrame, test_seasons: int = 1, groups=FEATURE_GROUPS) -> pd.DataFrame:
     """data = features merged with targets (see labels.add_targets), one row per pass-hour."""
     data = data.copy()
     data["season"] = season_of(data["time_utc"])
     data = pd.get_dummies(data, columns=["pass_key"], prefix="pass")
     seasons = sorted(data["season"].unique())
     test = set(seasons[-test_seasons:])
-    X_cols = feature_columns(data)
+    X_cols = feature_columns(data, groups)
     MODEL_DIR.mkdir(exist_ok=True)
 
     results = []
