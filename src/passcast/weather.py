@@ -44,7 +44,17 @@ def _get(url: str, params: dict, retries: int = 10) -> requests.Response:
     hour and day, and long multi-variable requests count as several calls.
     The daily limit won't clear by waiting, so that one fails immediately."""
     for attempt in range(retries):
-        r = requests.get(url, params=params, timeout=120)
+        try:
+            r = requests.get(url, params=params, timeout=120)
+        except (requests.ConnectionError, requests.Timeout) as e:
+            if attempt == retries - 1:
+                raise
+            print(f"  {type(e).__name__}; retrying in 30s", flush=True)
+            time.sleep(30)
+            continue
+        if r.status_code >= 500 and attempt < retries - 1:
+            time.sleep(30)
+            continue
         if r.status_code != 429:
             r.raise_for_status()
             return r
@@ -116,6 +126,24 @@ def live_forecast(pass_key: str, days: int = 3) -> pd.DataFrame:
                       HOURLY_VARS + FORECAST_ONLY_VARS, forecast_days=days, past_days=3)
     df["pass_key"] = pass_key
     return df
+
+
+def load_weather(source: str = "archive", keys: list[str] | None = None) -> pd.DataFrame:
+    """Read downloaded per-pass weather CSVs into one frame (time_utc is UTC)."""
+    files = sorted(RAW_DIR.glob(f"weather_{source}_*.csv"))
+    df = pd.concat((pd.read_csv(f) for f in files), ignore_index=True)
+    df["time_utc"] = pd.to_datetime(df["time_utc"], utc=True)
+    return df[df["pass_key"].isin(keys)] if keys else df
+
+
+def season_snow_totals(df: pd.DataFrame) -> pd.DataFrame:
+    """Snowfall (inches) per pass per winter season, Oct-May only, for sanity checks
+    against published averages."""
+    from passcast.features import season_of
+    d = df[df["time_utc"].dt.month.isin([10, 11, 12, 1, 2, 3, 4, 5])]
+    return (d.assign(season=season_of(d["time_utc"]))
+             .pivot_table(index="season", columns="pass_key", values="snowfall", aggfunc="sum")
+             .round(0))
 
 
 GITHUB_REPO = "mumblepins/pass-caster"
