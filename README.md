@@ -36,7 +36,7 @@ The model predicts, for each horizon (6h, 12h, 24h, 48h), the probability that t
 ## Data sources
 
 1. **WSDOT Traveler Information API** (live pass reports). Free access code: https://wsdot.wa.gov/traffic/api/
-   There's no public history, so `log_passes.py` builds one by polling every 15 minutes (GitHub Actions workflow included).
+   There's no public history, so `log_passes.py` builds one by polling every 15 minutes (a systemd user timer, see `scripts/systemd/`; the GitHub Actions workflow is a manual backup).
 2. **WSDOT records** (historical). Requested from WSDOT South Central Region: the closure log behind the 2024 Snoqualmie Winter Operations Study, and the Mountain Pass Entry system history. Put whatever comes back in `data/raw/wsdot_history/` and write a loader in `labels.py`.
 3. **PassConditions.com** (backfill). Each public pass page lists its last ~30 status changes with WSDOT's wording. `passconditions.py` scrapes these politely (HTML pages only; robots.txt disallows `/api/`) into `data/raw/passconditions_transitions.csv`, which is committed because older rows drop off the site. As of Dec 19 2026 this covers Snoqualmie from Dec 3, Stevens from Nov 26, White from Nov 30 and Blewett from Nov 24. Changes within one of its categories (e.g. level 3 to 4, both "chains") aren't recorded. The site keeps a full archive; info@passconditions.com is the contact for asking about it.
 4. **Open-Meteo** (weather, no key). The archive API is used for historical weather. For training on what was *forecast* rather than what actually happened, switch to the Historical Forecast API (`historical-forecast-api.open-meteo.com`), which better matches live use.
@@ -71,7 +71,7 @@ uv run pytest
 
 ## Roadmap
 
-- [ ] Get WSDOT access code; start the logger (GitHub Actions) so history accumulates this winter
+- [x] Get WSDOT access code; start the logger (local systemd timer) so history accumulates this winter
 - [ ] Hear back from WSDOT on historical data; write loader
 - [ ] Pull 8+ seasons of hourly weather per pass
 - [ ] Build labels (max level in next N hours) and features: recent past weather, forecast weather, calendar (weekend, holidays, holiday travel periods), pass attributes (see `features.py` docstring)
