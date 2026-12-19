@@ -7,6 +7,7 @@ data/raw/*
 !data/raw/pass_log.csv
 !data/raw/passconditions_transitions.csv
 !data/raw/nws/
+!data/raw/wsdot_weather/
 data/processed/*
 !data/processed/.gitkeep
 models/
