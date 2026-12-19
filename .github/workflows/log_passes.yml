@@ -2,7 +2,7 @@ name: Log WSDOT pass reports
 
 on:
   schedule:
-    - cron: "7,22,37,52 * * * *"   # every 15 min (GitHub may delay runs)
+    - cron: "8,23,38,53 * * * *"   # every 15 min (GitHub may delay runs)
   workflow_dispatch:
 
 permissions:
