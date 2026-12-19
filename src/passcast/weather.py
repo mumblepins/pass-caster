@@ -8,6 +8,11 @@ For a model used on live forecasts, consider the Historical Forecast API instead
 from __future__ import annotations
 
 import argparse
+import io
+import os
+import subprocess
+import tarfile
+import time
 from pathlib import Path
 
 import pandas as pd
@@ -34,8 +39,26 @@ FORECAST_ONLY_VARS = ["freezing_level_height"]
 RAW_DIR = Path(__file__).resolve().parents[2] / "data" / "raw"
 
 
+def _get(url: str, params: dict, retries: int = 10) -> requests.Response:
+    """GET with back-off on 429. Open-Meteo's free tier limits calls per minute,
+    hour and day, and long multi-variable requests count as several calls.
+    The daily limit won't clear by waiting, so that one fails immediately."""
+    for attempt in range(retries):
+        r = requests.get(url, params=params, timeout=120)
+        if r.status_code != 429:
+            r.raise_for_status()
+            return r
+        if "daily" in r.text.lower():
+            raise RuntimeError(f"Open-Meteo daily limit reached: {r.text[:200]}")
+        wait = min(65 * (attempt + 1), 600)
+        print(f"  rate limited ({r.text[:120]}); waiting {wait}s", flush=True)
+        time.sleep(wait)
+    r.raise_for_status()
+    return r
+
+
 def fetch_hourly(url: str, lat: float, lon: float, elevation_m: float, variables: list[str], **params) -> pd.DataFrame:
-    r = requests.get(url, params={
+    r = _get(url, {
         "latitude": lat,
         "longitude": lon,
         "elevation": elevation_m,          # downscale to pass elevation
@@ -45,8 +68,7 @@ def fetch_hourly(url: str, lat: float, lon: float, elevation_m: float, variables
         "precipitation_unit": "inch",
         "wind_speed_unit": "mph",
         **params,
-    }, timeout=120)
-    r.raise_for_status()
+    })
     h = r.json()["hourly"]
     df = pd.DataFrame(h)
     df["time_utc"] = pd.to_datetime(df.pop("time"), utc=True)
@@ -62,9 +84,26 @@ def download_history(start: str, end: str, source: str = "archive", keys: list[s
     url = ARCHIVE_URL if source == "archive" else HISTORICAL_FORECAST_URL
     variables = HOURLY_VARS + ([] if source == "archive" else FORECAST_ONLY_VARS)
     RAW_DIR.mkdir(parents=True, exist_ok=True)
+    # One request per pass per year keeps each request under the rate limit.
+    edges = list(pd.date_range(start, end, freq="YS")) or []
+    bounds = sorted({pd.Timestamp(start), *edges, pd.Timestamp(end) + pd.Timedelta(days=1)})
+    # Each chunk is cached, so an interrupted download resumes where it stopped.
+    cache = RAW_DIR / "weather_cache" / source
+    cache.mkdir(parents=True, exist_ok=True)
     for p in (PASSES[k] for k in keys or default_pass_keys()):
-        df = fetch_hourly(url, p.lat, p.lon, p.elevation_ft * 0.3048, variables,
-                          start_date=start, end_date=end)
+        parts = []
+        for a, b in zip(bounds[:-1], bounds[1:]):
+            a_s, b_s = a.strftime("%Y-%m-%d"), (b - pd.Timedelta(days=1)).strftime("%Y-%m-%d")
+            chunk = cache / f"{p.key}_{a_s}_{b_s}.csv"
+            if chunk.exists():
+                parts.append(pd.read_csv(chunk, parse_dates=["time_utc"]))
+                continue
+            print(f"{p.key} {a_s}..{b_s}", flush=True)
+            df = fetch_hourly(url, p.lat, p.lon, p.elevation_ft * 0.3048, variables,
+                              start_date=a_s, end_date=b_s)
+            df.to_csv(chunk, index=False)
+            parts.append(df)
+        df = pd.concat(parts, ignore_index=True)
         df["pass_key"] = p.key
         out = RAW_DIR / f"weather_{source}_{p.key}.csv"
         df.to_csv(out, index=False)
@@ -79,13 +118,53 @@ def live_forecast(pass_key: str, days: int = 3) -> pd.DataFrame:
     return df
 
 
+GITHUB_REPO = "mumblepins/pass-caster"
+RELEASE_TAG = "weather-data"
+
+
+def _github_token() -> str | None:
+    tok = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    if tok:
+        return tok
+    try:
+        return subprocess.run(["gh", "auth", "token"], capture_output=True, text=True,
+                              check=True).stdout.strip() or None
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+
+def fetch_release(dest: Path = RAW_DIR) -> None:
+    """Download the weather CSVs that the 'Download weather history' workflow
+    published to the weather-data release, and unpack them into data/raw/."""
+    headers = {"Accept": "application/vnd.github+json"}
+    if tok := _github_token():
+        headers["Authorization"] = f"Bearer {tok}"
+    api = f"https://api.github.com/repos/{GITHUB_REPO}/releases/tags/{RELEASE_TAG}"
+    r = requests.get(api, headers=headers, timeout=30)
+    r.raise_for_status()
+    dest.mkdir(parents=True, exist_ok=True)
+    for asset in r.json()["assets"]:
+        a = requests.get(asset["url"], headers=headers | {"Accept": "application/octet-stream"},
+                         timeout=300)
+        a.raise_for_status()
+        with tarfile.open(fileobj=io.BytesIO(a.content), mode="r:gz") as tar:
+            tar.extractall(dest, filter="data")
+        print(f"{asset['name']} -> {dest}")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--start", required=True, help="YYYY-MM-DD")
-    ap.add_argument("--end", required=True, help="YYYY-MM-DD")
+    ap.add_argument("--fetch-release", action="store_true",
+                    help="download data published by the weather workflow instead of calling Open-Meteo")
+    ap.add_argument("--start", help="YYYY-MM-DD")
+    ap.add_argument("--end", help="YYYY-MM-DD")
     ap.add_argument("--source", choices=["archive", "historical_forecast"], default="archive")
     ap.add_argument("--passes", nargs="*", help="pass keys (default: all open in winter)")
     a = ap.parse_args()
+    if a.fetch_release:
+        return fetch_release()
+    if not (a.start and a.end):
+        ap.error("--start and --end are required")
     download_history(a.start, a.end, a.source, a.passes)
 
 

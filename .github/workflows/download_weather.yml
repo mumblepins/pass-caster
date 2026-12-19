@@ -1,0 +1,55 @@
+name: Download weather history
+
+# Runs the Open-Meteo download on a GitHub runner (its own IP and rate limits)
+# and publishes the per-pass CSVs as assets of the "weather-data" release.
+# Fetch them with: uv run python -m passcast.weather --fetch-release
+
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: archive, historical_forecast, or both
+        default: both
+      start:
+        default: "2017-10-01"
+      end:
+        description: YYYY-MM-DD (blank = yesterday)
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: download-weather
+  cancel-in-progress: false
+
+jobs:
+  download:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --frozen --no-dev
+      - name: Download
+        env:
+          SOURCE: ${{ inputs.source }}
+          START: ${{ inputs.start }}
+          END: ${{ inputs.end }}
+        run: |
+          END="${END:-$(date -u -d yesterday +%F)}"
+          if [ "$SOURCE" = both ]; then SOURCES="archive historical_forecast"; else SOURCES="$SOURCE"; fi
+          for s in $SOURCES; do
+            uv run --frozen python -u -m passcast.weather --start "$START" --end "$END" --source "$s"
+            tar czf "weather_$s.tar.gz" -C data/raw $(cd data/raw && ls weather_"$s"_*.csv)
+          done
+      - name: Publish release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view weather-data >/dev/null 2>&1 || \
+            gh release create weather-data --title "Weather data" \
+              --notes "Hourly Open-Meteo weather per pass, built by the Download weather history workflow."
+          gh release upload weather-data weather_*.tar.gz --clobber
