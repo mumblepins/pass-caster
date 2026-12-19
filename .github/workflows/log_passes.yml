@@ -1,8 +1,8 @@
 name: Log WSDOT pass reports
 
+# Scheduled logging runs on a local machine (scripts/systemd/, every 15 min);
+# GitHub's schedule ran only every few hours. Run this by hand as a backup.
 on:
-  schedule:
-    - cron: "8,23,38,53 * * * *"   # every 15 min (GitHub may delay runs)
   workflow_dispatch:
 
 permissions:
