@@ -1,5 +1,9 @@
 """Poll the WSDOT Mountain Pass Conditions API and append to data/raw/pass_log.csv.
 
+Logs every pass WSDOT reports, not just the ones in passes.PASSES, so history
+builds up for passes we may model later. Untracked passes get a key derived
+from their name (see passes.pass_key).
+
 Run every ~15 minutes (see .github/workflows/log_passes.yml). WSDOT asks for
 low-volume use, so don't poll more often than that.
 """
@@ -12,11 +16,12 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
+import pandas as pd
 import requests
 from dotenv import load_dotenv
 
 from passcast.labels import parse_restriction
-from passcast.passes import match_pass
+from passcast.passes import pass_key
 
 API = (
     "https://wsdot.wa.gov/Traffic/api/MountainPassConditions/"
@@ -29,6 +34,7 @@ FIELDS = [
     "restriction1_dir", "restriction1_text", "restriction2_dir", "restriction2_text",
     "level1", "level2", "level", "road_condition", "weather_condition",
     "temperature_f", "travel_advisory_active",
+    "latitude", "longitude", "elevation_ft",
 ]
 
 _MS_DATE = re.compile(r"/Date\((-?\d+)([+-]\d{4})?\)/")
@@ -53,9 +59,7 @@ def fetch(access_code: str) -> list[dict]:
 def to_rows(payload: list[dict], observed: datetime) -> list[dict]:
     rows = []
     for p in payload:
-        key = match_pass(p.get("MountainPassName", ""))
-        if key is None:
-            continue
+        key = pass_key(p.get("MountainPassName") or "")
         r1 = p.get("RestrictionOne") or {}
         r2 = p.get("RestrictionTwo") or {}
         l1 = parse_restriction(r1.get("RestrictionText"))
@@ -77,12 +81,22 @@ def to_rows(payload: list[dict], observed: datetime) -> list[dict]:
             "weather_condition": p.get("WeatherCondition"),
             "temperature_f": p.get("TemperatureInFahrenheit"),
             "travel_advisory_active": p.get("TravelAdvisoryActive"),
+            "latitude": p.get("Latitude"),
+            "longitude": p.get("Longitude"),
+            "elevation_ft": p.get("ElevationInFeet"),
         })
     return rows
 
 
 def append(rows: list[dict], path: Path = LOG_PATH) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        with path.open(newline="", encoding="utf-8") as f:
+            header = next(csv.reader(f), None)
+        if header and header != FIELDS:
+            # Columns were added since the file was started: rewrite with the new header.
+            old = pd.read_csv(path, dtype=str, keep_default_na=False)
+            old.reindex(columns=FIELDS).to_csv(path, index=False)
     new = not path.exists()
     with path.open("a", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=FIELDS)

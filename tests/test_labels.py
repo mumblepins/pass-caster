@@ -2,7 +2,7 @@ import pandas as pd
 
 from passcast.labels import add_targets, parse_restriction
 from passcast.log_passes import parse_ms_date, to_rows
-from passcast.passes import match_pass
+from passcast.passes import match_pass, pass_key
 
 
 def test_parse_restriction_ladder():
@@ -20,6 +20,22 @@ def test_parse_restriction_ladder():
 def test_match_pass():
     assert match_pass("Snoqualmie Pass I-90") == "snoqualmie"
     assert match_pass("Chinook Pass SR 410") is None
+
+
+def test_pass_key_for_untracked_passes():
+    assert pass_key("Snoqualmie Pass I-90") == "snoqualmie"
+    assert pass_key("Manastash Ridge I-82") == "manastash_ridge"
+    assert pass_key("Chinook Pass SR 410") == "chinook"
+    assert pass_key("Loup Loup Pass SR 20") == "loup_loup"
+
+
+def test_append_upgrades_old_header(tmp_path):
+    from passcast.log_passes import FIELDS, append
+    path = tmp_path / "log.csv"
+    path.write_text("observed_utc,pass_key,level\n2026-12-19T00:00:00+00:00,white,3\n")
+    append([{k: "" for k in FIELDS} | {"pass_key": "chinook"}], path)
+    df = pd.read_csv(path)
+    assert list(df.columns) == FIELDS and df["pass_key"].tolist() == ["white", "chinook"]
 
 
 def test_parse_ms_date():

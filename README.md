@@ -2,7 +2,7 @@
 
 Predict the chance that a Washington mountain pass will have traction tire, chain or closure restrictions in the next 6–48 hours, from historical WSDOT pass reports plus weather forecasts.
 
-Passes covered to start: Snoqualmie (I-90), Stevens (US 2), White (US 12), Blewett (US 97).
+The logger records every pass WSDOT reports. Modeling starts with Snoqualmie (I-90), Stevens (US 2), White (US 12) and Blewett (US 97); others (e.g. Manastash Ridge I-82) can be added in `passes.py` once they have history. Features include static pass attributes so one model can share what it learns across passes.
 
 ## How it fits together
 
@@ -42,12 +42,14 @@ The model predicts, for each horizon (6h, 12h, 24h, 48h), the probability that t
 ## Quick start
 
 ```bash
-python -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]"
-cp .env.example .env            # add WSDOT_ACCESS_CODE
-python -m passcast.log_passes   # one poll, appends to data/raw/pass_log.csv
-python -m passcast.weather --start 2017-10-01 --end 2026-04-30
-pytest
+# install uv: https://docs.astral.sh/uv/getting-started/installation/
+uv sync                                # creates .venv, installs deps + dev group from uv.lock
+cp .env.example .env                   # add WSDOT_ACCESS_CODE
+uv run python -m passcast.log_passes   # one poll, appends to data/raw/pass_log.csv
+uv run python -m passcast.weather --start 2017-10-01 --end 2026-04-30
+uv run pytest
+
+# add a dependency: uv add <pkg>   (dev-only: uv add --dev <pkg>)
 ```
 
 ## Roadmap
@@ -55,7 +57,7 @@ pytest
 - [ ] Get WSDOT access code; start the logger (GitHub Actions) so history accumulates this winter
 - [ ] Hear back from WSDOT on historical data; write loader
 - [ ] Pull 8+ seasons of hourly weather per pass
-- [ ] Build labels (max level in next N hours) and features (snowfall rate, temp, freezing level, 24h/48h accumulations, day of week, holiday)
+- [ ] Build labels (max level in next N hours) and features: recent past weather, forecast weather, calendar (weekend, holidays, holiday travel periods), pass attributes (see `features.py` docstring)
 - [ ] Baseline: logistic regression; then gradient boosting (LightGBM)
 - [ ] Evaluate with season-based splits (train on old winters, test on the latest); check calibration
 - [ ] `predict.py` against the live forecast; simple web page or notification
