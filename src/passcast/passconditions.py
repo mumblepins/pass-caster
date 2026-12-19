@@ -30,7 +30,7 @@ import pandas as pd
 import requests
 
 BASE = "https://passconditions.com"
-USER_AGENT = "pass-caster/0.1 (personal research project; github.com/mumblepins/pass-caster)"
+USER_AGENT = "pass-caster/0.1 (personal research project)"
 OUT_PATH = Path(__file__).resolve().parents[2] / "data" / "raw" / "passconditions_transitions.csv"
 
 # PassConditions slug -> our pass key (WSDOT passes that are open in winter)

@@ -24,10 +24,14 @@ jobs:
       - run: uv run --frozen python -m passcast.log_passes
         env:
           WSDOT_ACCESS_CODE: ${{ secrets.WSDOT_ACCESS_CODE }}
+      - name: Log NWS forecasts (every ~3h)
+        continue-on-error: true   # never let an NWS outage stop the pass log
+        run: uv run --frozen python -m passcast.nws
       - name: Commit log
         run: |
           git config user.name "pass-logger"
           git config user.email "actions@users.noreply.github.com"
           git add -f data/raw/pass_log.csv
+          [ -d data/raw/nws ] && git add -f data/raw/nws
           git diff --cached --quiet || git commit -m "Log pass reports $(date -u +%FT%TZ)"
           git push
