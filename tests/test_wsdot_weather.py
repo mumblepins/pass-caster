@@ -1,7 +1,12 @@
 import json
 from datetime import datetime, timezone
 
-from passcast.wsdot_weather import nearest_pass, to_rows
+from passcast.wsdot_weather import nearest_pass, reading_utc, to_rows
+
+
+def test_reading_time_is_pacific():
+    assert reading_utc("2026-12-18T21:45:00") == "2026-12-19T05:45:00+00:00"
+    assert reading_utc(None) is None
 
 
 def test_nearest_pass():

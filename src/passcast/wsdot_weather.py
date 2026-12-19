@@ -1,7 +1,7 @@
 """Log WSDOT road-weather station readings near each pass (Traveler API "Scanweb").
 
 The API returns current readings only, so this builds a history like
-log_passes does. Readings include air temperature, precipitation type,
+log_passes does. Units are metric (degC, mm, as WSDOT sends them). Readings include air temperature, precipitation type,
 intensity and 1-24h totals, snow depth, and pavement surface/sub-surface
 sensors (kept as raw JSON until we know which fields are reliable).
 
@@ -57,6 +57,19 @@ def nearest_pass(lat, lon) -> tuple[str | None, float]:
     return best if best[1] <= NEAR_KM else (None, best[1])
 
 
+def reading_utc(value) -> str | None:
+    """Scanweb ReadingTime is Pacific local time without an offset
+    ('2026-12-18T21:45:00'); older WSDOT APIs use /Date(ms)/. Return ISO UTC."""
+    if not value:
+        return None
+    if str(value).startswith("/Date("):
+        return parse_ms_date(value)
+    t = pd.Timestamp(value)
+    if t.tzinfo is None:
+        t = t.tz_localize("America/Los_Angeles", ambiguous="NaT", nonexistent="NaT")
+    return None if pd.isna(t) else t.tz_convert("UTC").isoformat()
+
+
 def to_rows(payload: list[dict], fetched: datetime) -> pd.DataFrame:
     rows = []
     for r in payload:
@@ -64,7 +77,7 @@ def to_rows(payload: list[dict], fetched: datetime) -> pd.DataFrame:
         if key is None:
             continue
         row = {"fetched_utc": fetched.isoformat(), "pass_key": key, "distance_km": round(dist, 2),
-               "reading_utc": parse_ms_date(r.get("ReadingTime")) or r.get("ReadingTime")}
+               "reading_utc": reading_utc(r.get("ReadingTime"))}
         row.update({c: r.get(c) for c in SCALARS})
         row["surface_json"] = json.dumps(r.get("SurfaceMeasurements"), separators=(",", ":"))
         row["subsurface_json"] = json.dumps(r.get("SubSurfaceMeasurements"), separators=(",", ":"))
