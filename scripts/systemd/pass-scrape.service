@@ -1,0 +1,9 @@
+[Unit]
+Description=pass-caster: scrape PassConditions status changes
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/pass-caster-logger/scripts/log_local.sh scrape
+TimeoutStartSec=30min

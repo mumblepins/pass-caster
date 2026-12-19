@@ -1,0 +1,9 @@
+[Unit]
+Description=pass-caster logger every 15 minutes
+
+[Timer]
+OnCalendar=*:08,23,38,53
+Persistent=true
+
+[Install]
+WantedBy=timers.target

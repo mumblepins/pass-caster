@@ -1,0 +1,10 @@
+[Unit]
+Description=pass-caster: log WSDOT pass reports, NWS forecasts, WSDOT stations
+After=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/dev/pass-caster/.env
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/pass-caster-logger/scripts/log_local.sh log
+TimeoutStartSec=15min
