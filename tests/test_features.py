@@ -70,3 +70,18 @@ def test_forecast_run_features_use_only_available_runs():
     assert f.loc[t(15), "nbm_snow_sum_24h"] == 0.0
     assert f.loc[t(15) + pd.Timedelta(hours=30), "nbm_snow_sum_24h"] == 6.0
     assert "nbm_snow_level_min_24h" not in f            # all-NaN field is skipped
+
+
+def test_obs_features_windows_gaps_and_lapse():
+    from passcast.features import obs_features
+    t = pd.date_range("2024-01-01", periods=72, freq="h", tz="UTC")
+    obs = pd.DataFrame({"time_utc": t, "pass_key": "white", "temp_f": 30.0, "rh_pct": 90.0,
+                        "precip_in": 0.1, "snow_depth_in": np.r_[np.full(48, 50.0), np.full(24, 60.0)],
+                        "new_snow_24h_in": 0.0})
+    obs.loc[10:30, "precip_in"] = np.nan                         # station gap
+    f = obs_features(obs, station_elevation_ft={"white": 5800}).set_index("time_utc")
+    assert abs(f["obs_temp_f"].iloc[0] - (30 + 1300 * 3.57 / 1000)) < 1e-9   # moved down to 4500 ft
+    assert np.isnan(f["obs_precip_24h"].iloc[30])                # 21 of 24 hours missing
+    assert abs(f["obs_precip_6h"].iloc[-1] - 0.6) < 1e-9
+    assert f["obs_cold_precip_24h"].iloc[-1] == 0                # 34.6 F at the pass: not cold
+    assert f["obs_depth_change_24h"].iloc[-1] == 10 and f["obs_new_snow_72h"].iloc[-1] == 10

@@ -13,6 +13,8 @@ dropped or ablated without touching the model code:
             the issue hour, so lead times are real
   nws_      NWS gridded forecast (nws.py), same treatment; logged from Dec 2026,
             so only usable once there is a season of it
+  obs_      NWAC station observations at the pass (nwac.py), up to and including
+            the issue hour; Snoqualmie, Stevens, White and Blewett only
 
 Past and future weather can come from different sources. At prediction time the
 past comes from recent observations/analysis and the future from the live
@@ -27,6 +29,7 @@ To add a new group: add a prefix to FEATURE_GROUPS and a function that fills it.
 
 from __future__ import annotations
 
+import warnings
 from datetime import date
 
 import numpy as np
@@ -52,7 +55,9 @@ FEATURE_GROUPS = {
     "site": "site_",
     "nbm": "nbm_",
     "nws": "nws_",
+    "obs": "obs_",
 }
+LAPSE_F_PER_FT = 3.57 / 1000  # standard lapse rate, 6.5 C/km
 
 
 # ---------------------------------------------------------------- weather
@@ -202,11 +207,59 @@ def forecast_run_features(runs: pd.DataFrame, prefix: str, max_age_h: int = 36) 
                 idx = age[:, None] + 1 + np.arange(w)
                 vals = np.where(idx <= H, a[j[:, None], np.minimum(idx, H)], np.nan)
                 n = (~np.isnan(vals)).sum(axis=1)
-                with np.errstate(all="ignore"):
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore", RuntimeWarning)  # all-NaN rows -> NaN below
                     agg = {"sum": np.nansum, "min": np.nanmin, "max": np.nanmax}[how](vals, axis=1)
                 name = col.removesuffix("_in").removesuffix("_ft").removesuffix("_f").removesuffix("_mph").removesuffix("_pct")
                 f[f"{prefix}{name}_{how}_{w}h"] = np.where(n > 0, agg, np.nan)
         out.append(f)
+    return pd.concat(out, ignore_index=True) if out else pd.DataFrame(columns=["time_utc", "pass_key"])
+
+
+# ---------------------------------------------------------------- station observations
+
+def _obs_sum(s: pd.Series, w: int) -> pd.Series:
+    """Sum over the w hours ending at each hour; NaN if under half are reported."""
+    return s.rolling(w, min_periods=max(1, w // 2)).sum()
+
+
+def obs_features(obs: pd.DataFrame, station_elevation_ft: dict[str, float] | None = None) -> pd.DataFrame:
+    """NWAC hourly observations (nwac.load_nwac) -> obs_ features per pass-hour.
+
+    Uses readings up to and including the issue hour. Temperatures are moved to
+    pass elevation with the standard lapse rate where the station's elevation
+    differs (White Pass Upper is ~1300 ft above the road). Gaps stay NaN, and a
+    window with under half its hours reported is NaN, so the model can tell
+    "no snow" from "no data".
+    """
+    if station_elevation_ft is None:
+        from passcast.nwac import DATALOGGERS, STATION_ELEVATION_FT
+        station_elevation_ft = {DATALOGGERS[d][0]: e for d, e in STATION_ELEVATION_FT.items()
+                                if DATALOGGERS[d][3]}
+    out = []
+    for key, g in obs.groupby("pass_key"):
+        g = _hourly(g)
+        temp = g["temp_f"]
+        if key in station_elevation_ft and key in PASSES:
+            temp = temp + (station_elevation_ft[key] - PASSES[key].elevation_ft) * LAPSE_F_PER_FT
+        depth = g["snow_depth_in"]
+        f = pd.DataFrame(index=g.index)
+        f["obs_temp_f"] = temp
+        f["obs_rh_pct"] = g["rh_pct"]
+        f["obs_temp_min_24h"] = temp.rolling(24, min_periods=12).min()
+        f["obs_temp_max_24h"] = temp.rolling(24, min_periods=12).max()
+        f["obs_hours_above_freezing_24h"] = (temp > 32).astype(float).where(temp.notna()).rolling(24, min_periods=12).sum()
+        for w in (3, 6, 12, 24, 48, 72):
+            f[f"obs_precip_{w}h"] = _obs_sum(g["precip_in"], w)
+        cold = g["precip_in"].where(temp <= COLD_PRECIP_F, 0.0).where(temp.notna() & g["precip_in"].notna())
+        f["obs_cold_precip_24h"] = _obs_sum(cold, 24)
+        f["obs_snow_depth_in"] = depth
+        for w in (6, 24):
+            f[f"obs_depth_change_{w}h"] = depth - depth.shift(w)
+        f["obs_new_snow_24h"] = g["new_snow_24h_in"]
+        f["obs_new_snow_72h"] = (depth - depth.rolling(72, min_periods=36).min()).clip(lower=0)
+        f.index.name = "time_utc"
+        out.append(f.reset_index().assign(pass_key=key))
     return pd.concat(out, ignore_index=True) if out else pd.DataFrame(columns=["time_utc", "pass_key"])
 
 
@@ -262,7 +315,8 @@ def calendar_features(time_utc: pd.Series) -> pd.DataFrame:
 # ---------------------------------------------------------------- assembly
 
 def build_features(past: pd.DataFrame, forecast: pd.DataFrame | None = None,
-                   runs: dict[str, pd.DataFrame] | None = None) -> pd.DataFrame:
+                   runs: dict[str, pd.DataFrame] | None = None,
+                   obs: pd.DataFrame | None = None) -> pd.DataFrame:
     """Hourly weather frames (from weather.py) -> one feature row per pass per hour.
 
     past: weather up to each hour (archive/analysis). Drives wx_now_ and wx_past_.
@@ -270,6 +324,8 @@ def build_features(past: pd.DataFrame, forecast: pd.DataFrame | None = None,
               Defaults to `past`.
     runs: issued forecasts by group name, e.g. {"nbm": nbm_runs(load_nbm())};
           adds <group>_ columns via forecast_run_features (NaN where no run).
+    obs: NWAC observations (nwac.load_nwac); adds obs_ columns (NaN for passes
+         without a station).
     """
     forecast = past if forecast is None else forecast
     out = []
@@ -291,6 +347,8 @@ def build_features(past: pd.DataFrame, forecast: pd.DataFrame | None = None,
     for group, r in (runs or {}).items():
         rf = forecast_run_features(r, FEATURE_GROUPS[group])
         feats = feats.merge(rf, on=["time_utc", "pass_key"], how="left")
+    if obs is not None:
+        feats = feats.merge(obs_features(obs), on=["time_utc", "pass_key"], how="left")
     return feats
 
 
