@@ -17,11 +17,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: astral-sh/setup-uv@v6
         with:
-          python-version: "3.12"
-      - run: pip install requests python-dotenv pandas && pip install -e . --no-deps
-      - run: python -m passcast.log_passes
+          enable-cache: true
+      - run: uv sync --frozen --no-dev
+      - run: uv run --frozen python -m passcast.log_passes
         env:
           WSDOT_ACCESS_CODE: ${{ secrets.WSDOT_ACCESS_CODE }}
       - name: Commit log

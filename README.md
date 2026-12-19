@@ -42,12 +42,14 @@ The model predicts, for each horizon (6h, 12h, 24h, 48h), the probability that t
 ## Quick start
 
 ```bash
-python -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]"
-cp .env.example .env            # add WSDOT_ACCESS_CODE
-python -m passcast.log_passes   # one poll, appends to data/raw/pass_log.csv
-python -m passcast.weather --start 2017-10-01 --end 2026-04-30
-pytest
+# install uv: https://docs.astral.sh/uv/getting-started/installation/
+uv sync                                # creates .venv, installs deps + dev group from uv.lock
+cp .env.example .env                   # add WSDOT_ACCESS_CODE
+uv run python -m passcast.log_passes   # one poll, appends to data/raw/pass_log.csv
+uv run python -m passcast.weather --start 2017-10-01 --end 2026-04-30
+uv run pytest
+
+# add a dependency: uv add <pkg>   (dev-only: uv add --dev <pkg>)
 ```
 
 ## Roadmap
