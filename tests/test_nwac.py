@@ -37,3 +37,13 @@ def test_read_file_parses_name_and_units(tmp_path):
     assert d.loc[0, "temp_f"] == 28.5 and d.loc[0, "snow_depth_in"] == 70.1
     assert "new_snow_24h_in" not in d          # NWAC's own 24 h column is ignored
     assert np.isnan(d.loc[0, "rh_pct"])
+
+
+def test_clean_blanks_days_around_sensor_failure():
+    t = pd.date_range("2026-10-20", periods=24 * 5, freq="h", tz="UTC")
+    temp = np.full(len(t), 30.0)
+    temp[24 * 2 + 5] = -150.0           # one impossible reading on day 3
+    g = pd.DataFrame({"temp_f": temp, "precip_in": 0.0, "snow_depth_in": 10.0}, index=t)
+    c = clean(g, max_depth_in=100)["temp_f"]
+    assert c.iloc[:24].notna().all() and c.iloc[-24:].notna().all()
+    assert c.iloc[24:24 * 4].isna().all()   # days 2-4 blanked

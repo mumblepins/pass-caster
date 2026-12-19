@@ -22,14 +22,27 @@ import pandas as pd
 NWAC_DIR = Path(__file__).resolve().parents[2] / "data" / "raw" / "nwac"
 LOCAL_TZ = "America/Los_Angeles"
 
-# NWAC datalogger id -> (pass_key, datalogger name on nwac.us, max plausible snow depth in)
+# NWAC datalogger id -> (pass_key, datalogger name, max plausible snow depth in, primary)
+# One primary datalogger per pass feeds the per-pass weather; others load only
+# with load_nwac(all_loggers=True).
 DATALOGGERS = {
-    21: ("snoqualmie", "Snoqualmie Pass", 180),
-    13: ("stevens", "Stevens Pass - WSDOT Schmidt Haus", 240),
-    48: ("blewett", "Blewett Pass", 100),
-    37: ("white", "White Pass (temperature/RH only)", 0),
+    21: ("snoqualmie", "Snoqualmie Pass", 180, True),
+    13: ("stevens", "Stevens Pass - WSDOT Schmidt Haus", 240, True),
+    48: ("blewett", "Blewett Pass", 100, True),
+    # White Pass Upper, ~5800 ft: 1300 ft above the US-12 summit, so colder and
+    # snowier than the road. The only White Pass logger with precip and depth.
+    39: ("white", "White Pass Upper", 200, True),
+    37: ("white", "White Pass (temperature/RH only, gaps 2018-20)", 0, False),
 }
-TEMP_RANGE_F = (-30, 100)
+# Station elevations (ft), for adjusting to pass elevation in features. Only
+# where known; the other stations sit at about their pass elevation (TODO: confirm
+# on the station pages).
+STATION_ELEVATION_FT = {39: 5800}
+TEMP_RANGE_F = (-25, 100)
+# A failing thermistor (White Pass Upper, Oct 18 - Nov 12 2026) swings between
+# normal and -150 F within a day, so its "normal" readings can't be trusted
+# either: any reading below this blanks that day and the days either side.
+TEMP_FAILURE_F = -35
 
 COLUMNS = {
     "air_temp": "temp_f",
@@ -80,7 +93,9 @@ def _despike(s: pd.Series, window: int, tol: float) -> pd.Series:
 def clean(g: pd.DataFrame, max_depth_in: float) -> pd.DataFrame:
     """QC one datalogger's hourly record (indexed on a complete hourly grid).
 
-    Temperature: range check, then spikes > 15 F from the 5 h median.
+    Temperature: days around an impossible reading (< TEMP_FAILURE_F) blanked;
+    range check; then spikes > 15 F from the 5 h median or > 20 F from the
+    25 h median (runs of bad readings next to gaps).
     Snow depth: small negatives -> 0; outside 0..max_depth_in (the sensor's
     error readings, e.g. 279 in at Stevens, 141.5 in at Blewett) and spikes
     > 6 in from the 7 h median (or > 15 in from the 25 h median) -> NaN.
@@ -88,8 +103,14 @@ def clean(g: pd.DataFrame, max_depth_in: float) -> pd.DataFrame:
     settling and melt don't count as negative snow.
     """
     g = g.copy()
-    t = g["temp_f"].where(g["temp_f"].between(*TEMP_RANGE_F))
-    g["temp_f"] = _despike(t, 5, 15)
+    t = g["temp_f"]
+    day = t.index.normalize()
+    failed = pd.DatetimeIndex(day[t.to_numpy() < TEMP_FAILURE_F].unique())
+    if len(failed):
+        near = failed.union(failed - pd.Timedelta(days=1)).union(failed + pd.Timedelta(days=1))
+        t = t.mask(day.isin(near))
+    t = t.where(t.between(*TEMP_RANGE_F))
+    g["temp_f"] = _despike(_despike(t, 5, 15), 25, 20)
     g.loc[g["precip_in"] < 0, "precip_in"] = np.nan
     d = g["snow_depth_in"].mask(g["snow_depth_in"].between(-3, 0), 0.0)
     d = d.where(d.between(0, max_depth_in))
@@ -100,15 +121,19 @@ def clean(g: pd.DataFrame, max_depth_in: float) -> pd.DataFrame:
     return g
 
 
-def load_nwac(nwac_dir: Path = NWAC_DIR) -> pd.DataFrame:
-    """All NWAC CSVs -> cleaned hourly frame: time_utc, pass_key, datalogger,
+def load_nwac(nwac_dir: Path = NWAC_DIR, all_loggers: bool = False) -> pd.DataFrame:
+    """NWAC CSVs -> cleaned hourly frame: time_utc, pass_key, datalogger,
     temp_f, rh_pct, precip_in, snow_depth_in, pressure_mb, new_snow_24h_in.
-    Hours missing from the files are present as NaN rows."""
-    frames = [f for f in (read_file(p) for p in sorted(nwac_dir.glob("*.csv"))) if not f.empty]
+    Hours missing from the files are present as NaN rows. By default only each
+    pass's primary datalogger, so there is one row per pass-hour."""
+    paths = sorted(nwac_dir.glob("*.csv"))
+    if not all_loggers:
+        paths = [p for p in paths if (m := _NAME.match(p.name)) and DATALOGGERS.get(int(m["logger"]), (0, 0, 0, False))[3]]
+    frames = [f for f in (read_file(p) for p in paths) if not f.empty]
     df = pd.concat(frames, ignore_index=True).drop_duplicates(["datalogger", "time_utc"], keep="last")
     out = []
     for logger, g in df.groupby("datalogger"):
-        key, _, max_depth = DATALOGGERS[logger]
+        key, _, max_depth, _ = DATALOGGERS[logger]
         g = g.set_index("time_utc").sort_index()
         g = g.reindex(pd.date_range(g.index[0], g.index[-1], freq="1h", name="time_utc"))
         g["pass_key"], g["datalogger"] = key, logger
