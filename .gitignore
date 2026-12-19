@@ -5,6 +5,7 @@ __pycache__/
 data/raw/*
 !data/raw/.gitkeep
 !data/raw/pass_log.csv
+!data/raw/passconditions_transitions.csv
 data/processed/*
 !data/processed/.gitkeep
 models/

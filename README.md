@@ -38,8 +38,9 @@ The model predicts, for each horizon (6h, 12h, 24h, 48h), the probability that t
 1. **WSDOT Traveler Information API** (live pass reports). Free access code: https://wsdot.wa.gov/traffic/api/
    There's no public history, so `log_passes.py` builds one by polling every 15 minutes (GitHub Actions workflow included).
 2. **WSDOT records** (historical). Requested from WSDOT South Central Region: the closure log behind the 2024 Snoqualmie Winter Operations Study, and the Mountain Pass Entry system history. Put whatever comes back in `data/raw/wsdot_history/` and write a loader in `labels.py`.
-3. **Open-Meteo** (weather, no key). The archive API is used for historical weather. For training on what was *forecast* rather than what actually happened, switch to the Historical Forecast API (`historical-forecast-api.open-meteo.com`), which better matches live use.
-4. Optional later: NRCS SNOTEL (Stevens Pass, Stampede Pass), NWS Seattle area forecast discussions, NWAC avalanche forecasts.
+3. **PassConditions.com** (backfill). Each public pass page lists its last ~30 status changes with WSDOT's wording. `passconditions.py` scrapes these politely (HTML pages only; robots.txt disallows `/api/`) into `data/raw/passconditions_transitions.csv`, which is committed because older rows drop off the site. As of Dec 19 2026 this covers Snoqualmie from Dec 3, Stevens from Nov 26, White from Nov 30 and Blewett from Nov 24. Changes within one of its categories (e.g. level 3 to 4, both "chains") aren't recorded. The site keeps a full archive; info@passconditions.com is the contact for asking about it.
+4. **Open-Meteo** (weather, no key). The archive API is used for historical weather. For training on what was *forecast* rather than what actually happened, switch to the Historical Forecast API (`historical-forecast-api.open-meteo.com`), which better matches live use.
+5. Optional later: NRCS SNOTEL (Stevens Pass, Stampede Pass), NWS Seattle area forecast discussions, NWAC avalanche forecasts.
 
 ## Weather data notes (checked Dec 2026)
 

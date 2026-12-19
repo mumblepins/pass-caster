@@ -146,22 +146,22 @@ def load_pass_log(path=None) -> pd.DataFrame:
     return df
 
 
-def hourly_levels(log: pd.DataFrame) -> pd.DataFrame:
+def hourly_levels(log: pd.DataFrame, ffill_limit: int | None = 6) -> pd.DataFrame:
     """Resample the polled pass log to one row per pass per hour (UTC).
 
     Expects columns: pass_key, observed_utc (datetime64[ns, UTC]), level.
-    Uses the worst level seen in each hour, forward-filling gaps of up to 6 hours.
+    Uses the worst level seen in each hour, forward-filling gaps of up to
+    `ffill_limit` hours (None = until the next record, for change-only data).
     Rows without a level (seasonal closures) are dropped first.
     """
     out = []
     for key, g in log.dropna(subset=["level"]).groupby("pass_key"):
-        s = (
-            g.set_index("observed_utc")["level"]
-            .sort_index()
-            .resample("1h")
-            .max()
-            .ffill(limit=6)
-        )
+        r = g.set_index("observed_utc")["level"].sort_index().resample("1h")
+        # The state at the start of each hour is the last record before it, so an
+        # hour where the level dropped still counts the level it dropped from.
+        carried_in = r.last().ffill(limit=ffill_limit).shift(1)
+        s = pd.concat([r.max(), carried_in], axis=1).max(axis=1)
+        s = s.where(r.max().notna() | carried_in.notna())
         out.append(s.rename("level").to_frame().assign(pass_key=key))
     return pd.concat(out).reset_index().rename(columns={"observed_utc": "time_utc"})
 
