@@ -45,12 +45,12 @@ def _get(url: str, params: dict, retries: int = 10) -> requests.Response:
     The daily limit won't clear by waiting, so that one fails immediately."""
     for attempt in range(retries):
         try:
-            r = requests.get(url, params=params, timeout=120)
+            r = requests.get(url, params=params, timeout=(10, 45))  # stalled reads retry sooner
         except (requests.ConnectionError, requests.Timeout) as e:
             if attempt == retries - 1:
                 raise
-            print(f"  {type(e).__name__}; retrying in 30s", flush=True)
-            time.sleep(30)
+            print(f"  {type(e).__name__}; retrying in 10s", flush=True)
+            time.sleep(10)
             continue
         if r.status_code >= 500 and attempt < retries - 1:
             time.sleep(30)
