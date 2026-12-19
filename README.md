@@ -29,6 +29,8 @@ Open-Meteo weather    ──► weather.py    ──► data/raw/weather_*.csv  
 | 5 | Chains required on all vehicles |
 | 6 | Closed |
 
+Closures can appear only in WSDOT's road-condition text (e.g. "US 12 White Pass is currently closed ... due to a collision"); these count as level 6 and the cause is recorded (`collision`, `avalanche`, `weather`, `other`). Seasonal closures and "reports have ended for this season" get no label. `labels.load_pass_log()` re-derives all of this from the stored text, so pattern fixes apply to the whole history.
+
 The model predicts, for each horizon (6h, 12h, 24h, 48h), the probability that the **max** level reached in that window is at or above each threshold (≥2, ≥4, 6).
 
 ## Data sources

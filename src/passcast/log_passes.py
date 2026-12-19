@@ -1,8 +1,9 @@
 """Poll the WSDOT Mountain Pass Conditions API and append to data/raw/pass_log.csv.
 
 Logs every pass WSDOT reports, not just the ones in passes.PASSES, so history
-builds up for passes we may model later. Untracked passes get a key derived
-from their name (see passes.pass_key).
+builds up for passes we may model later. Passes are keyed by WSDOT ID (see
+passes.pass_key); stored levels are a convenience, labels.load_pass_log
+re-derives them from the text.
 
 Run every ~15 minutes (see .github/workflows/log_passes.yml). WSDOT asks for
 low-volume use, so don't poll more often than that.
@@ -20,7 +21,7 @@ import pandas as pd
 import requests
 from dotenv import load_dotenv
 
-from passcast.labels import parse_restriction
+from passcast.labels import parse_report
 from passcast.passes import pass_key
 
 API = (
@@ -34,7 +35,7 @@ FIELDS = [
     "restriction1_dir", "restriction1_text", "restriction2_dir", "restriction2_text",
     "level1", "level2", "level", "road_condition", "weather_condition",
     "temperature_f", "travel_advisory_active",
-    "latitude", "longitude", "elevation_ft",
+    "latitude", "longitude", "elevation_ft", "seasonal", "closure_cause",
 ]
 
 _MS_DATE = re.compile(r"/Date\((-?\d+)([+-]\d{4})?\)/")
@@ -59,11 +60,10 @@ def fetch(access_code: str) -> list[dict]:
 def to_rows(payload: list[dict], observed: datetime) -> list[dict]:
     rows = []
     for p in payload:
-        key = pass_key(p.get("MountainPassName") or "")
+        key = pass_key(p.get("MountainPassName") or "", p.get("MountainPassId"))
         r1 = p.get("RestrictionOne") or {}
         r2 = p.get("RestrictionTwo") or {}
-        l1 = parse_restriction(r1.get("RestrictionText"))
-        l2 = parse_restriction(r2.get("RestrictionText"))
+        rep = parse_report(r1.get("RestrictionText"), r2.get("RestrictionText"), p.get("RoadCondition"))
         rows.append({
             "observed_utc": observed.isoformat(),
             "wsdot_updated_utc": parse_ms_date(p.get("DateUpdated")),
@@ -74,9 +74,9 @@ def to_rows(payload: list[dict], observed: datetime) -> list[dict]:
             "restriction1_text": r1.get("RestrictionText"),
             "restriction2_dir": r2.get("TravelDirection"),
             "restriction2_text": r2.get("RestrictionText"),
-            "level1": l1,
-            "level2": l2,
-            "level": max(l1, l2),
+            "level1": rep.level1,
+            "level2": rep.level2,
+            "level": rep.level,
             "road_condition": p.get("RoadCondition"),
             "weather_condition": p.get("WeatherCondition"),
             "temperature_f": p.get("TemperatureInFahrenheit"),
@@ -84,6 +84,8 @@ def to_rows(payload: list[dict], observed: datetime) -> list[dict]:
             "latitude": p.get("Latitude"),
             "longitude": p.get("Longitude"),
             "elevation_ft": p.get("ElevationInFeet"),
+            "seasonal": rep.seasonal,
+            "closure_cause": rep.closure_cause,
         })
     return rows
 

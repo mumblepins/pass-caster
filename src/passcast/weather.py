@@ -53,11 +53,16 @@ def fetch_hourly(url: str, lat: float, lon: float, elevation_m: float, variables
     return df
 
 
-def download_history(start: str, end: str, source: str = "archive") -> None:
+def default_pass_keys() -> list[str]:
+    """Every pass that is open (and reported) in winter."""
+    return [k for k, p in PASSES.items() if not p.winter_closed]
+
+
+def download_history(start: str, end: str, source: str = "archive", keys: list[str] | None = None) -> None:
     url = ARCHIVE_URL if source == "archive" else HISTORICAL_FORECAST_URL
     variables = HOURLY_VARS + ([] if source == "archive" else FORECAST_ONLY_VARS)
     RAW_DIR.mkdir(parents=True, exist_ok=True)
-    for p in PASSES.values():
+    for p in (PASSES[k] for k in keys or default_pass_keys()):
         df = fetch_hourly(url, p.lat, p.lon, p.elevation_ft * 0.3048, variables,
                           start_date=start, end_date=end)
         df["pass_key"] = p.key
@@ -79,8 +84,9 @@ def main() -> None:
     ap.add_argument("--start", required=True, help="YYYY-MM-DD")
     ap.add_argument("--end", required=True, help="YYYY-MM-DD")
     ap.add_argument("--source", choices=["archive", "historical_forecast"], default="archive")
+    ap.add_argument("--passes", nargs="*", help="pass keys (default: all open in winter)")
     a = ap.parse_args()
-    download_history(a.start, a.end, a.source)
+    download_history(a.start, a.end, a.source, a.passes)
 
 
 if __name__ == "__main__":
