@@ -1,0 +1,61 @@
+# wa-pass-forecast
+
+Predict the chance that a Washington mountain pass will have traction tire, chain or closure restrictions in the next 6–48 hours, from historical WSDOT pass reports plus weather forecasts.
+
+Passes covered to start: Snoqualmie (I-90), Stevens (US 2), White (US 12), Blewett (US 97).
+
+## How it fits together
+
+```
+WSDOT pass report API ──► log_passes.py ──► data/raw/pass_log.csv   (restriction history)
+Open-Meteo weather    ──► weather.py    ──► data/raw/weather_*.csv  (hourly weather per pass)
+                                   │
+                         labels.py + features.py
+                                   ▼
+                     train.py ──► models/*.joblib
+                                   ▼
+            predict.py + live forecast ──► "Snoqualmie: 62% chance of traction tires required in next 24h"
+```
+
+## Restriction ladder (target labels)
+
+| Level | WSDOT wording (roughly) |
+|---|---|
+| 0 | No restrictions |
+| 1 | Traction tires advised |
+| 2 | Traction tires required |
+| 3 | Chains required on vehicles over 10,000 GVW (passenger cars still just need traction tires) |
+| 4 | Chains required on all vehicles except all-wheel drive |
+| 5 | Chains required on all vehicles |
+| 6 | Closed |
+
+The model predicts, for each horizon (6h, 12h, 24h, 48h), the probability that the **max** level reached in that window is at or above each threshold (≥2, ≥4, 6).
+
+## Data sources
+
+1. **WSDOT Traveler Information API** (live pass reports). Free access code: https://wsdot.wa.gov/traffic/api/
+   There's no public history, so `log_passes.py` builds one by polling every 15 minutes (GitHub Actions workflow included).
+2. **WSDOT records** (historical). Requested from WSDOT South Central Region: the closure log behind the 2024 Snoqualmie Winter Operations Study, and the Mountain Pass Entry system history. Put whatever comes back in `data/raw/wsdot_history/` and write a loader in `labels.py`.
+3. **Open-Meteo** (weather, no key). The archive API is used for historical weather. For training on what was *forecast* rather than what actually happened, switch to the Historical Forecast API (`historical-forecast-api.open-meteo.com`), which better matches live use.
+4. Optional later: NRCS SNOTEL (Stevens Pass, Stampede Pass), NWS Seattle area forecast discussions, NWAC avalanche forecasts.
+
+## Quick start
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev]"
+cp .env.example .env            # add WSDOT_ACCESS_CODE
+python -m passcast.log_passes   # one poll, appends to data/raw/pass_log.csv
+python -m passcast.weather --start 2017-10-01 --end 2026-04-30
+pytest
+```
+
+## Roadmap
+
+- [ ] Get WSDOT access code; start the logger (GitHub Actions) so history accumulates this winter
+- [ ] Hear back from WSDOT on historical data; write loader
+- [ ] Pull 8+ seasons of hourly weather per pass
+- [ ] Build labels (max level in next N hours) and features (snowfall rate, temp, freezing level, 24h/48h accumulations, day of week, holiday)
+- [ ] Baseline: logistic regression; then gradient boosting (LightGBM)
+- [ ] Evaluate with season-based splits (train on old winters, test on the latest); check calibration
+- [ ] `predict.py` against the live forecast; simple web page or notification

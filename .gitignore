@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.egg-info/
+.env
+data/raw/*
+!data/raw/.gitkeep
+!data/raw/pass_log.csv
+data/processed/*
+!data/processed/.gitkeep
+models/
+.ipynb_checkpoints/
