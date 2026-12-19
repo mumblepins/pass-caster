@@ -41,6 +41,15 @@ The model predicts, for each horizon (6h, 12h, 24h, 48h), the probability that t
 3. **Open-Meteo** (weather, no key). The archive API is used for historical weather. For training on what was *forecast* rather than what actually happened, switch to the Historical Forecast API (`historical-forecast-api.open-meteo.com`), which better matches live use.
 4. Optional later: NRCS SNOTEL (Stevens Pass, Stampede Pass), NWS Seattle area forecast discussions, NWAC avalanche forecasts.
 
+## Weather data notes (checked Dec 2026)
+
+Downloaded 2017-10-01 to 2026-12-18 for the 13 passes open in winter (`weather-data` release).
+
+- **Complete apart from one gap:** no duplicate hours, and the archive has no missing values. The Historical Forecast data is missing Oct-Dec 2017 for every pass (2.7% of rows), so forecast-based training starts with the 2018-19 season.
+- **Snow amounts are biased low.** Oct-May snowfall at Snoqualmie is 80-190 in/season (archive) and 70-140 (historical forecast), against roughly 400 in reality; Stevens is about 2x low. The model grid smooths the terrain, and the snowfall variable uses that terrain to split rain from snow. The historical forecast runs drier than the archive.
+- For a tree model a consistent bias matters less than training and live inputs agreeing; the historical forecast and live forecast come from the same models, which is why training should use them. `features.py` also adds `cold_precip` (precipitation while the temperature at pass elevation is at or below 34F) and freezing level above the pass, which don't depend on the model's rain/snow split.
+- SNOTEL or station observations would help calibrate the "past weather" side if this bias turns out to hurt.
+
 ## Quick start
 
 ```bash

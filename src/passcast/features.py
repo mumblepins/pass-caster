@@ -35,6 +35,10 @@ LOCAL_TZ = "America/Los_Angeles"
 PAST_WINDOWS = (3, 6, 12, 24, 48, 72)
 NEXT_WINDOWS = (3, 6, 12, 24, 48)
 SNOW_HOUR_IN = 0.01  # snowfall (inches/hour) that counts as "snowing"
+# Open-Meteo's snowfall splits rain/snow at the (lower, smoothed) model terrain,
+# so it undercounts pass snow. Precipitation while the temperature downscaled to
+# pass elevation is at or below this is a second, independent snow signal.
+COLD_PRECIP_F = 34.0
 
 FEATURE_GROUPS = {
     "now": "wx_now_",
@@ -71,6 +75,17 @@ def _hours_since(flag: pd.Series, cap: int = 168) -> pd.Series:
     return pd.Series(idx, index=flag.index).sub(last).fillna(cap).clip(upper=cap)
 
 
+def _derived(g: pd.DataFrame, key: str) -> pd.DataFrame:
+    """Columns computed from raw weather that the feature functions use."""
+    g = g.copy()
+    g["cold_precip"] = g["precipitation"].where(g["temperature_2m"] <= COLD_PRECIP_F, 0.0)
+    if "freezing_level_height" in g:
+        site = PASSES.get(key)
+        elev_m = site.elevation_ft * 0.3048 if site else np.nan
+        g["freezing_level_above_pass_m"] = g["freezing_level_height"] - elev_m
+    return g
+
+
 def now_features(g: pd.DataFrame) -> pd.DataFrame:
     f = pd.DataFrame(index=g.index)
     f["wx_now_temp_f"] = g["temperature_2m"]
@@ -81,6 +96,7 @@ def now_features(g: pd.DataFrame) -> pd.DataFrame:
     f["wx_now_near_freezing"] = g["temperature_2m"].between(28, 36).astype(int)
     if "freezing_level_height" in g:
         f["wx_now_freezing_level_m"] = g["freezing_level_height"]
+        f["wx_now_freezing_level_above_pass_m"] = g["freezing_level_above_pass_m"]
     return f
 
 
@@ -89,6 +105,7 @@ def past_features(g: pd.DataFrame) -> pd.DataFrame:
     for w in PAST_WINDOWS:
         f[f"wx_past_snow_{w}h"] = _past(g["snowfall"], w, "sum")
         f[f"wx_past_precip_{w}h"] = _past(g["precipitation"], w, "sum")
+        f[f"wx_past_cold_precip_{w}h"] = _past(g["cold_precip"], w, "sum")
     if "rain" in g:
         f["wx_past_rain_24h"] = _past(g["rain"], 24, "sum")  # rain on snow, freezing rain
     f["wx_past_temp_min_24h"] = _past(g["temperature_2m"], 24, "min")
@@ -103,6 +120,7 @@ def next_features(g: pd.DataFrame) -> pd.DataFrame:
     for w in NEXT_WINDOWS:
         f[f"wx_next_snow_{w}h"] = _next(g["snowfall"], w, "sum")
         f[f"wx_next_precip_{w}h"] = _next(g["precipitation"], w, "sum")
+        f[f"wx_next_cold_precip_{w}h"] = _next(g["cold_precip"], w, "sum")
     if "rain" in g:
         f["wx_next_rain_24h"] = _next(g["rain"], 24, "sum")
     for w in (12, 24, 48):
@@ -111,6 +129,7 @@ def next_features(g: pd.DataFrame) -> pd.DataFrame:
     f["wx_next_gust_max_24h"] = _next(g["wind_gusts_10m"], 24, "max")
     if "freezing_level_height" in g:
         f["wx_next_freezing_level_min_24h"] = _next(g["freezing_level_height"], 24, "min")
+        f["wx_next_freezing_level_above_pass_min_24h"] = _next(g["freezing_level_above_pass_m"], 24, "min")
     return f
 
 
@@ -175,8 +194,8 @@ def build_features(past: pd.DataFrame, forecast: pd.DataFrame | None = None) -> 
     forecast = past if forecast is None else forecast
     out = []
     for key, gp in past.groupby("pass_key"):
-        gp = _hourly(gp)
-        gf = _hourly(forecast[forecast["pass_key"] == key])
+        gp = _derived(_hourly(gp), key)
+        gf = _derived(_hourly(forecast[forecast["pass_key"] == key]), key)
         f = now_features(gp).join(past_features(gp))
         f = f.join(next_features(gf).reindex(f.index))
         f.index.name = "time_utc"

@@ -23,6 +23,7 @@ def test_past_and_next_windows():
     assert f.loc[snow_hour, "wx_next_snow_3h"] == 0.0           # next excludes now
     assert f.loc[snow_hour, "wx_past_snow_3h"] == 1.0           # past includes now
     assert f.loc[snow_hour + pd.Timedelta(hours=5), "wx_past_hours_since_snow"] == 5
+    assert f.loc[snow_hour, "wx_past_cold_precip_3h"] == 0.1    # 30F counts as cold
 
 
 def test_forecast_frame_drives_next_features():
