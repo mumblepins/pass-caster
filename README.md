@@ -78,3 +78,10 @@ uv run pytest
 - [ ] Baseline: logistic regression; then gradient boosting (LightGBM)
 - [ ] Evaluate with season-based splits (train on old winters, test on the latest); check calibration
 - [ ] `predict.py` against the live forecast; simple web page or notification
+
+## Data credits
+
+- Weather history: [Open-Meteo](https://open-meteo.com/), licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The `weather-data` release redistributes it unchanged apart from format.
+- Pass reports and road-weather readings: [WSDOT Traveler Information API](https://wsdot.wa.gov/traffic/api/).
+- Forecasts: [National Weather Service](https://www.weather.gov/) (api.weather.gov), public domain.
+- Restriction history before our logger started: [PassConditions.com](https://passconditions.com/), whose transition records quote WSDOT's published wording.
