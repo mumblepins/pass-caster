@@ -2,7 +2,7 @@
 
 Predict the chance that a Washington mountain pass will have traction tire, chain or closure restrictions in the next 6–48 hours, from historical WSDOT pass reports plus weather forecasts.
 
-Passes covered to start: Snoqualmie (I-90), Stevens (US 2), White (US 12), Blewett (US 97).
+The logger records every pass WSDOT reports. Modeling starts with Snoqualmie (I-90), Stevens (US 2), White (US 12) and Blewett (US 97); others (e.g. Manastash Ridge I-82) can be added in `passes.py` once they have history. Features include static pass attributes so one model can share what it learns across passes.
 
 ## How it fits together
 
@@ -57,7 +57,7 @@ uv run pytest
 - [ ] Get WSDOT access code; start the logger (GitHub Actions) so history accumulates this winter
 - [ ] Hear back from WSDOT on historical data; write loader
 - [ ] Pull 8+ seasons of hourly weather per pass
-- [ ] Build labels (max level in next N hours) and features (snowfall rate, temp, freezing level, 24h/48h accumulations, day of week, holiday)
+- [ ] Build labels (max level in next N hours) and features: recent past weather, forecast weather, calendar (weekend, holidays, holiday travel periods), pass attributes (see `features.py` docstring)
 - [ ] Baseline: logistic regression; then gradient boosting (LightGBM)
 - [ ] Evaluate with season-based splits (train on old winters, test on the latest); check calibration
 - [ ] `predict.py` against the live forecast; simple web page or notification

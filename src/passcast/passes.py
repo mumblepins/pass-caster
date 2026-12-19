@@ -1,6 +1,7 @@
 """Pass metadata. Coordinates are approximate summit locations; confirm against the
 WSDOT API response (Latitude/Longitude fields) and update if needed."""
 
+import re
 from dataclasses import dataclass
 
 
@@ -19,6 +20,17 @@ PASSES: dict[str, Pass] = {
     "white": Pass("white", "White Pass", 46.6382, -121.3753, 4500),
     "blewett": Pass("blewett", "Blewett Pass", 47.3354, -120.5788, 4102),
 }
+
+
+def pass_key(wsdot_name: str) -> str:
+    """Our key for any WSDOT pass: the PASSES key if tracked, else a slug like
+    'manastash_ridge' from 'Manastash Ridge I-82'."""
+    known = match_pass(wsdot_name)
+    if known:
+        return known
+    name = re.sub(r"\s+(I|US|SR)[\s-]*\d+.*$", "", wsdot_name.strip(), flags=re.I)
+    name = re.sub(r"\s+pass$", "", name, flags=re.I)
+    return re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_") or "unknown"
 
 
 def match_pass(wsdot_name: str) -> str | None:
